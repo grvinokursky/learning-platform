@@ -1,0 +1,71 @@
+name: Build, Test and Deploy with Docker
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    env:
+      DB_URL: ${{ vars.DB_URL }}
+      DB_NAME: ${{ vars.DB_NAME }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run tests inside Docker container
+        run: |
+          docker compose --profile test up \
+            --build \
+            --abort-on-container-exit \
+            --exit-code-from test \
+            test
+
+      - name: Show test container logs on failure
+        if: failure()
+        run: docker compose --profile test logs test
+
+      - name: Cleanup test containers and volumes
+        if: always()
+        run: docker compose --profile test down -v
+
+  smoke-test:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+
+    env:
+      DB_URL: ${{ vars.DB_URL }}
+      DB_NAME: ${{ vars.DB_NAME }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start containers
+        run: docker compose up -d --build
+
+      - name: Wait for application to start
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose logs app 2>/dev/null | grep -q "Started LearningPlatformApplication"; then
+              echo "Application started successfully"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Application did not start in time"
+          docker compose logs
+          exit 1
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
